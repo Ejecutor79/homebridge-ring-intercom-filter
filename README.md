@@ -1,0 +1,99 @@
+# homebridge-ring-intercom-filter
+
+Homebridge plugin that brings a **Ring Intercom Video** into Apple Home as a **video doorbell**, with a **filter for calls meant for other apartments** of the building.
+
+> **Not affiliated with Ring or Amazon.** It uses the unofficial Ring API through [ring-client-api](https://github.com/dgreif/ring).
+
+## Why
+
+On many analog building intercoms the Ring Intercom notifies **every** call on the line, also the ones for the neighbours. On the author's installation (Elvox 5601/800 video handset, Ring set to "FDX analog") the calls for other apartments always arrive **without video**: the building camera only turns on for the called apartment. [verified on one installation]
+
+At every ding the plugin opens the live view for a few seconds (WebRTC, like the Ring app), measures the picture contrast with ffmpeg `signalstats` and the video bitrate, and decides whether there is a real picture or just black. Measured on 11 real calls: neighbour calls ~7 kbit/s with contrast 0, own calls 136–1379 kbit/s with contrast 73–120; all 11 classified correctly. [verified on one installation]
+
+If your intercom behaves differently (video also on neighbour calls), the filter will not help, but the rest of the plugin still works.
+
+## Accessories in Apple Home
+
+| Accessory | Type | What it does |
+|---|---|---|
+| **Citofono** | Video doorbell | Ding notification with a snapshot, live video, two-way audio, battery level |
+| **Portone** | Lock (separate accessory) | Opens the door (Ring "unlock"). Put it in the same room as the camera: Home shows it under the live view (button with four squares) |
+| **Filtro chiamate vicini** | Switch | On = calls without video do not ring the doorbell. Off (default) = the doorbell always rings |
+| **Chiamata altri appartamenti** | Motion sensor | Triggers for 15 s on every call without video, filter on or off |
+| **Correzione immagine** | Switch | Image correction (contrast/brightness/gamma) for live view, snapshots and recordings |
+| **Filtro audio** | Switch | Mains hum filter on the audio sent to Home |
+| **Registrazione chiamate** | Switch | Records calls with video and live views (off by default) |
+| **Ultime chiamate** | Camera | Only while recording is on: plays the last recordings in a loop, newest first |
+
+Accessory names are Italian nouns on purpose: the Italian Home app makes the status word agree with the accessory name. They can be renamed in Home.
+
+With the filter on, the doorbell rings after the analysis (a few seconds of delay); if the analysis fails it rings anyway.
+
+## Image and audio
+
+- **Image**: the Elvox camera gives an over-exposed picture. With *Correzione immagine* on, ffmpeg applies `eq` (contrast 1.6, brightness −0.25, gamma 0.75, all configurable) and the live view is re-encoded to H.264 Baseline.
+- **Audio**: with *Filtro audio* on, the audio to Home goes through 24 narrow notches on the multiples of 50 Hz (up to 1.2 kHz), a 120 Hz high-pass, a 3.6 kHz low-pass and `afftdn` noise reduction (about −24 dB on the hum, measured). European 50 Hz mains only.
+
+## Recordings and "Ultime chiamate"
+
+With *Registrazione chiamate* on, the plugin records calls with video (up to 20 s, in the background: the doorbell does not wait) and live views opened from Home (up to 120 s). Each recording is re-encoded to H.264 Baseline with the image and audio corrections and with type, date and time written on the picture; recordings with black video are discarded. The last 4 are kept (configurable, 1–20) in `~/.homebridge/ring-intercom/registrazioni/`.
+
+The date and time need an ffmpeg with the `drawtext` filter (the bundled `ffmpeg-for-homebridge` does not have it). The plugin looks for `/usr/local/bin/ffmpeg`, `/opt/homebrew/bin/ffmpeg` and `/usr/bin/ffmpeg`, or uses `ffmpegTextPath`; without one the recordings are saved without the text.
+
+These are not HomeKit Secure Video recordings: they live on the Homebridge server.
+
+## Installation
+
+Install from the Homebridge UI (search for `homebridge-ring-intercom-filter`) or:
+
+    npm install -g homebridge-ring-intercom-filter
+
+Running it as a **child bridge** is recommended.
+
+### Ring login
+
+Open the plugin settings in the Homebridge UI, log in with your Ring email and password and enter the verification code. The refresh token is saved in the config and copied to `~/.homebridge/ring-intercom/token` (mode 600), where the plugin keeps it updated. Restart the child bridge afterwards.
+
+Command line alternative (on the Homebridge server):
+
+    ring-intercom-login [homebridge storage path]
+
+The token is never printed or logged.
+
+## Settings
+
+| Option | Default | Meaning |
+|---|---|---|
+| `intercomName` | first intercom | Name of the Ring Intercom in the Ring app |
+| `ffmpegPath` | ffmpeg-for-homebridge | ffmpeg used for analysis and streaming |
+| `ffmpegTextPath` | auto | ffmpeg with drawtext for the recording timestamp |
+| `secondiAnalisi` | 4 | Seconds of video analysed at every call (2–10) |
+| `timeoutSecondi` | 15 | Maximum time for the analysis (5–30) |
+| `sogliaContrasto` | 30 | Contrast (YHIGH − YLOW) above which the call has video |
+| `sogliaKbps` | 60 | Video bitrate (kbit/s) above which the call has video |
+| `secondiSensore` | 15 | Seconds the motion sensor stays on |
+| `fotoDaTenere` | 60 | Call snapshots kept |
+| `correzioneVideo`, `videoContrasto`, `videoLuminosita`, `videoGamma` | on, 1.6, −0.25, 0.75 | Image correction at first start (then the Home switch decides) |
+| `filtroAudio` | on | Hum filter at first start |
+| `registraChiamate` | off | Recording at first start |
+| `durataRegistrazione` | 20 | Maximum length of a call recording (s) |
+| `registrazioniDaTenere` | 4 | Recordings kept for *Ultime chiamate* |
+| `logFfmpeg` | off | Writes ffmpeg reports to `ring-intercom/ffmpeg/` |
+| `debug` | off | Debug logging (also of ring-client-api) |
+
+## Files
+
+In `~/.homebridge/ring-intercom/`: `token`, `stato.json` (switch states), `chiamate.json` (last 100 calls with contrast, bitrate and result), `notifiche.json` (last 50 raw Ring notifications), `foto/` (one frame per call), `registrazioni/`.
+
+## Notes
+
+- **Push notifications fix**: ring-client-api 14.3.0 pins `@eneris/push-receiver` 4.3.0, which cannot decrypt Ring push notifications ([dgreif/ring#1877](https://github.com/dgreif/ring/issues/1877)). This plugin depends on 4.4.0 and redirects that one import with a Node resolve hook (`module.registerHooks`, Node 22.15+). [verified]
+- The Home snapshot is the last frame saved from a call: the plugin never turns the video on just to refresh the thumbnail.
+- The intercom digitises one video signal: opening the live view in the Ring app during the analysis seconds can make one of the two see black.
+- Notifications of the Ring app on the phone cannot be filtered: to get only the filtered ones, turn off ding alerts in the Ring app and use Home.
+- Log messages are in Italian.
+- Tested on: Ring Intercom Video with Elvox 5601/800 (FDX analog), Homebridge 2.5, Node 24, macOS. [verified on one installation]
+
+## License
+
+MIT

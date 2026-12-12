@@ -1,0 +1,92 @@
+<div id="accesso" class="card card-body mb-3" style="display:none">
+  <h5 class="card-title">Ring login - Accesso a Ring</h5>
+  <p id="stato" class="mb-2"></p>
+  <form id="formLogin">
+    <div class="form-group mb-2">
+      <label for="email">Email</label>
+      <input type="email" class="form-control" id="email" autocomplete="username" required>
+    </div>
+    <div class="form-group mb-2">
+      <label for="password">Password</label>
+      <input type="password" class="form-control" id="password" autocomplete="current-password" required>
+    </div>
+    <button type="submit" class="btn btn-primary">Log in - Accedi</button>
+  </form>
+  <form id="formCodice" style="display:none">
+    <p id="richiesta"></p>
+    <div class="form-group mb-2">
+      <label for="codice">Verification code - Codice di verifica</label>
+      <input type="text" class="form-control" id="codice" inputmode="numeric" autocomplete="one-time-code" required>
+    </div>
+    <button type="submit" class="btn btn-primary">Confirm - Conferma</button>
+  </form>
+  <button id="rifai" type="button" class="btn btn-link px-0" style="display:none">Log in again - Rifai il login</button>
+</div>
+
+<script>
+(async () => {
+  const $ = (id) => document.getElementById(id);
+  let blocchi = await homebridge.getPluginConfig();
+  if (!blocchi.length) blocchi = [{ platform: 'RingIntercomFilter', name: 'Citofono' }];
+  const conf = () => blocchi[0];
+
+  function mostra(collegato) {
+    $('accesso').style.display = 'block';
+    $('stato').textContent = collegato
+      ? 'Logged in to Ring. - Collegato a Ring.'
+      : 'Log in with your Ring account. - Accedi con il tuo account Ring.';
+    $('formLogin').style.display = collegato ? 'none' : 'block';
+    $('formCodice').style.display = 'none';
+    $('rifai').style.display = collegato ? 'inline-block' : 'none';
+  }
+
+  async function salva(token) {
+    conf().refreshToken = token;
+    await homebridge.updatePluginConfig(blocchi);
+    await homebridge.savePluginConfig();
+    homebridge.toast.success('Login saved: restart the child bridge. - Login salvato: riavvia il bridge.', 'Ring');
+    mostra(true);
+  }
+
+  $('formLogin').addEventListener('submit', async (ev) => {
+    ev.preventDefault();
+    homebridge.showSpinner();
+    try {
+      const r = await homebridge.request('/login', { email: $('email').value.trim(), password: $('password').value });
+      $('password').value = '';
+      if (r.codeRequired) {
+        $('formLogin').style.display = 'none';
+        $('formCodice').style.display = 'block';
+        $('richiesta').textContent = r.prompt;
+      } else {
+        await salva(r.refreshToken);
+      }
+    } catch (e) {
+      homebridge.toast.error(e.message || String(e), 'Ring');
+    } finally {
+      homebridge.hideSpinner();
+    }
+  });
+
+  $('formCodice').addEventListener('submit', async (ev) => {
+    ev.preventDefault();
+    homebridge.showSpinner();
+    try {
+      const r = await homebridge.request('/code', { code: $('codice').value });
+      $('codice').value = '';
+      await salva(r.refreshToken);
+    } catch (e) {
+      homebridge.toast.error(e.message || String(e), 'Ring');
+    } finally {
+      homebridge.hideSpinner();
+    }
+  });
+
+  $('rifai').addEventListener('click', () => mostra(false));
+
+  let fileToken = false;
+  try { fileToken = (await homebridge.request('/status')).tokenFile; } catch { /* vecchia interfaccia */ }
+  mostra(!!conf().refreshToken || fileToken);
+  homebridge.showSchemaForm();
+})();
+</script>

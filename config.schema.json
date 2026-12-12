@@ -1,0 +1,136 @@
+{
+  "pluginAlias": "RingIntercomFilter",
+  "pluginType": "platform",
+  "singular": true,
+  "headerDisplay": "Ring Intercom Video in Apple Home as a video doorbell, with a filter for calls meant for other apartments (calls without video). Log in to Ring above; the token is kept in ~/.homebridge/ring-intercom/token. - Ring Intercom Video in Casa come videocitofono, con filtro per le chiamate degli altri appartamenti.",
+  "schema": {
+    "type": "object",
+    "properties": {
+      "name": {
+        "title": "Nome - Name",
+        "type": "string",
+        "default": "Citofono",
+        "required": true
+      },
+      "intercomName": {
+        "title": "Nome del Ring Intercom nell'app (vuoto = il primo) - Intercom name",
+        "type": "string"
+      },
+      "refreshToken": {
+        "title": "Token Ring (scritto dal login qui sopra) - Ring refresh token (filled in by the login above)",
+        "type": "string"
+      },
+      "ffmpegPath": {
+        "title": "Percorso di ffmpeg (vuoto = quello di ffmpeg-for-homebridge) - ffmpeg path",
+        "type": "string"
+      },
+      "ffmpegTextPath": {
+        "title": "ffmpeg con drawtext per data e ora sulle registrazioni (vuoto = cerca da solo) - ffmpeg with drawtext for the recording timestamp (empty = auto)",
+        "type": "string"
+      },
+      "secondiAnalisi": {
+        "title": "Secondi di video da analizzare - Seconds of video to analyse",
+        "type": "integer",
+        "default": 4,
+        "minimum": 2,
+        "maximum": 10
+      },
+      "timeoutSecondi": {
+        "title": "Attesa massima del video (s) - Max wait for video",
+        "type": "integer",
+        "default": 15,
+        "minimum": 5,
+        "maximum": 30
+      },
+      "sogliaContrasto": {
+        "title": "Soglia di contrasto per dire che c'e' video (0-255) - Contrast threshold",
+        "type": "integer",
+        "default": 30,
+        "minimum": 1,
+        "maximum": 255
+      },
+      "sogliaKbps": {
+        "title": "Soglia del flusso video senza ffmpeg (kbit/s) - Bitrate threshold",
+        "type": "integer",
+        "default": 60,
+        "minimum": 1,
+        "maximum": 5000
+      },
+      "secondiSensore": {
+        "title": "Durata del sensore 'Chiamata altri appartamenti' (s) - Sensor duration",
+        "type": "integer",
+        "default": 15,
+        "minimum": 5,
+        "maximum": 120
+      },
+      "fotoDaTenere": {
+        "title": "Fotogrammi delle chiamate da tenere - Frames to keep",
+        "type": "integer",
+        "default": 60,
+        "minimum": 0,
+        "maximum": 500
+      },
+      "debug": {
+        "title": "Registro dettagliato di ring-client-api - Debug",
+        "type": "boolean",
+        "default": false
+      },
+      "correzioneVideo": {
+        "title": "Correzione immagine all'avvio (poi decide l'interruttore in Casa) - Image correction",
+        "type": "boolean",
+        "default": true
+      },
+      "videoContrasto": {
+        "title": "Contrasto della correzione - Contrast",
+        "type": "number",
+        "default": 1.6,
+        "minimum": 0.5,
+        "maximum": 3
+      },
+      "videoLuminosita": {
+        "title": "Luminosita' della correzione (-1..1) - Brightness",
+        "type": "number",
+        "default": -0.25,
+        "minimum": -1,
+        "maximum": 1
+      },
+      "videoGamma": {
+        "title": "Gamma della correzione - Gamma",
+        "type": "number",
+        "default": 0.75,
+        "minimum": 0.3,
+        "maximum": 3
+      },
+      "filtroAudio": {
+        "title": "Filtro audio all'avvio (poi decide l'interruttore in Casa) - Audio hum filter",
+        "type": "boolean",
+        "default": true
+      },
+      "registraChiamate": {
+        "title": "Registrazione chiamate all'avvio (poi decide l'interruttore in Casa) - Record calls",
+        "type": "boolean",
+        "default": false
+      },
+      "logFfmpeg": {
+        "title": "Registri di ffmpeg per le diagnosi - ffmpeg logs",
+        "type": "boolean",
+        "default": false
+      },
+      "durataRegistrazione": {
+        "title": "Durata massima di una registrazione di chiamata (s) - Recording length",
+        "type": "integer",
+        "default": 20,
+        "minimum": 5,
+        "maximum": 120
+      },
+      "registrazioniDaTenere": {
+        "title": "Registrazioni da tenere per 'Ultime chiamate' - Recordings to keep",
+        "type": "integer",
+        "default": 4,
+        "minimum": 1,
+        "maximum": 20
+      }
+    }
+  },
+  "customUi": true
+}

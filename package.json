@@ -1,0 +1,53 @@
+{
+  "name": "homebridge-ring-intercom-filter",
+  "displayName": "Ring Intercom Filter",
+  "version": "1.0.0",
+  "description": "Ring Intercom Video in Apple Home as a video doorbell, with a filter for calls meant for other apartments (calls without video), door lock, image and hum correction, recordings",
+  "author": "Ejecutor79",
+  "homepage": "https://github.com/Ejecutor79/homebridge-ring-intercom-filter#readme",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Ejecutor79/homebridge-ring-intercom-filter.git"
+  },
+  "bugs": {
+    "url": "https://github.com/Ejecutor79/homebridge-ring-intercom-filter/issues"
+  },
+  "type": "module",
+  "main": "index.js",
+  "bin": {
+    "ring-intercom-login": "login.js"
+  },
+  "files": [
+    "index.js",
+    "platform.js",
+    "camera.js",
+    "login.js",
+    "config.schema.json",
+    "homebridge-ui/",
+    "media/nessuna-immagine.js",
+    "CHANGELOG.md"
+  ],
+  "license": "MIT",
+  "keywords": [
+    "homebridge-plugin",
+    "supports-hap",
+    "homekit",
+    "ring",
+    "ring-intercom",
+    "intercom",
+    "doorbell",
+    "citofono"
+  ],
+  "dependencies": {
+    "@eneris/push-receiver": "4.4.0",
+    "@homebridge/camera-utils": "^3.0.0",
+    "@homebridge/plugin-ui-utils": "^2.3.1",
+    "ring-client-api": "^14.3.0",
+    "rxjs": "^7.8.2",
+    "werift": "0.22.4"
+  },
+  "engines": {
+    "node": "^22.15.0 || ^24 || ^26",
+    "homebridge": ">=1.8.0 || ^2.0.0"
+  }
+}
