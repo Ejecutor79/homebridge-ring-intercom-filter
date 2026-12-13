@@ -129,6 +129,30 @@
         "default": 4,
         "minimum": 1,
         "maximum": 20
+      },
+      "allarmeCritico": {
+        "title": "Allarme critico all'avvio (sensore di allagamento 'Chiamata citofono', poi decide l'interruttore in Casa) - Critical alert at first start",
+        "type": "boolean",
+        "default": false
+      },
+      "ripetizioneCampanello": {
+        "title": "Ripetizione campanello all'avvio (poi decide l'interruttore in Casa) - Repeat doorbell at first start",
+        "type": "boolean",
+        "default": false
+      },
+      "secondiAllerta": {
+        "title": "Durata massima di allarme e ripetizione (s) - Alert duration",
+        "type": "integer",
+        "default": 30,
+        "minimum": 5,
+        "maximum": 120
+      },
+      "intervalloRipetizione": {
+        "title": "Intervallo tra due squilli ripetuti (s) - Repeat interval",
+        "type": "integer",
+        "default": 2,
+        "minimum": 2,
+        "maximum": 30
       }
     }
   },

@@ -96,14 +96,19 @@ class SessioneHomeKit {
         if (primo) { primo = false; this.log.info(`Video dal citofono arrivato (${secondi(this.inizio)} s), con correzione immagine.`); }
       }));
       const chiave = Buffer.concat([this.videoSrtp.srtpKey, this.videoSrtp.srtpSalt]).toString('base64');
-      const kbps = Math.max(300, request.video.max_bit_rate || 800);
+      // dimensioni, fotogrammi e banda come li chiede Casa: da fuori casa (tramite l'hub) chiede
+      // meno banda e uno stream piu' grosso non arriva al telefono
+      const kbps = request.video.max_bit_rate || 800;
+      const fps = Math.min(25, request.video.fps || 25);
+      const w = request.video.width || 1280, h = request.video.height || 720;
+      this.log.info(`Video ricodificato per Casa: ${w}x${h}, ${fps} fps, ${kbps} kbit/s.`);
       this.sessione.startTranscoding({
         audio: ['-an'],
         video: [
-          '-vf', `${this.filtri.immagine},format=yuv420p`,
+          '-vf', `${this.filtri.immagine},scale=${w}:${h}:force_original_aspect_ratio=decrease:force_divisible_by=2,format=yuv420p`,
           '-c:v', 'libx264', '-preset', 'ultrafast', '-tune', 'zerolatency',
           '-profile:v', 'baseline', '-level:v', '3.1',
-          '-r', String(Math.min(25, request.video.fps || 25)), '-g', '50',
+          '-r', String(fps), '-g', String(fps * 2),
           '-b:v', `${kbps}k`, '-maxrate', `${kbps}k`, '-bufsize', `${kbps * 2}k`,
           '-payload_type', String(request.video.pt), '-ssrc', String(this.videoSsrc),
         ],
@@ -221,9 +226,11 @@ export class Telecamera {
 
   async handleSnapshotRequest(request, callback) {
     try {
-      const foto = await this.p.fotoPerIstantanea();
+      const leggi = (f) => { try { return f ? fs.readFileSync(f) : null; } catch { return null; } };
+      // il fotogramma in corso puo' essere spostato in foto/ proprio ora: allora si richiede l'ultimo salvato
       // senza chiamate recenti un'immagine fissa: con un errore Casa mostra la telecamera come non raggiungibile
-      callback(undefined, foto ? fs.readFileSync(foto) : IMMAGINE_VUOTA);
+      const foto = leggi(await this.p.fotoPerIstantanea()) || leggi(await this.p.fotoPerIstantanea());
+      callback(undefined, foto || IMMAGINE_VUOTA);
     } catch (e) {
       callback(e);
     }
@@ -232,6 +239,7 @@ export class Telecamera {
   async prepareStream(request, callback) {
     const inizio = Date.now();
     this.log.info('Visione dal vivo richiesta da Casa...');
+    this.p.fermaAllerta?.('visione dal vivo aperta');
     try {
       await this.p.fermaAnalisi();
       const sessione = await this.p.nuovaSessione();

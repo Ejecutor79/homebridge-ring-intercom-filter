@@ -34,7 +34,7 @@ while (!email.includes('@')) {
   email = await chiedi('Email dell\'account Ring: ');
 }
 const password = await chiedi('Password di Ring (non compare): ', true);
-const client = new RingRestClient({ email, password, controlCenterDisplayName: 'Homebridge Citofono' });
+const client = new RingRestClient({ email, password, controlCenterDisplayName: 'Homebridge Ring Intercom Filter' });
 
 let auth;
 try {

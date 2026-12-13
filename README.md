@@ -24,15 +24,29 @@ If your intercom behaves differently (video also on neighbour calls), the filter
 | **Filtro audio** | Switch | Mains hum filter on the audio sent to Home |
 | **Registrazione chiamate** | Switch | Records calls with video and live views (off by default) |
 | **Ultime chiamate** | Camera | Only while recording is on: plays the last recordings in a loop, newest first |
+| **Allarme critico** | Switch | Turns on the critical alert below (off by default) |
+| **Ripetizione campanello** | Switch | Rings the doorbell again every few seconds (off by default) |
+| **Chiamata citofono** | Leak sensor | Used as a critical alert: Home sends critical notifications for leak sensors, which sound even with the phone muted or in a Focus |
 
 Accessory names are Italian nouns on purpose: the Italian Home app makes the status word agree with the accessory name. They can be renamed in Home.
 
 With the filter on, the doorbell rings after the analysis (a few seconds of delay); if the analysis fails it rings anyway.
 
+## Alerts that are hard to miss
+
+A doorbell notification is a short sound. Two optional extras make a call harder to miss:
+
+- **Allarme critico**: the leak sensor *Chiamata citofono* reports a leak, so Home sends a critical alert. [community: Home critical alerts for Homebridge sensors] The notification text is Home's leak text, and you may need to allow critical alerts for Home in the iPhone settings.
+- **Ripetizione campanello**: the doorbell rings again every `intervalloRipetizione` seconds (default 2).
+
+Both follow the doorbell: the video filter decides first (filter off = every call, filter on = only calls with video), and they stop when you open the live view or the door, or after `secondiAllerta` seconds (default 30).
+
+A truly phone-call-like screen is not possible: on iOS it is reserved to apps using Apple's call APIs, which HomeKit accessories cannot use.
+
 ## Image and audio
 
 - **Image**: the Elvox camera gives an over-exposed picture. With *Correzione immagine* on, ffmpeg applies `eq` (contrast 1.6, brightness −0.25, gamma 0.75, all configurable) and the live view is re-encoded to H.264 Baseline.
-- **Audio**: with *Filtro audio* on, the audio to Home goes through 24 narrow notches on the multiples of 50 Hz (up to 1.2 kHz), a 120 Hz high-pass, a 3.6 kHz low-pass and `afftdn` noise reduction (about −24 dB on the hum, measured). European 50 Hz mains only.
+- **Audio**: with *Filtro audio* on, the audio to Home goes through 24 notches 4 Hz wide on the multiples of 50 Hz (up to 1.2 kHz; −25 to −39 dB on the hum, about −2 dB in between), a 120 Hz high-pass, a 3.6 kHz low-pass and mild `afftdn` noise reduction. European 50 Hz mains only.
 
 ## Recordings and "Ultime chiamate"
 
@@ -78,6 +92,10 @@ The token is never printed or logged.
 | `registraChiamate` | off | Recording at first start |
 | `durataRegistrazione` | 20 | Maximum length of a call recording (s) |
 | `registrazioniDaTenere` | 4 | Recordings kept for *Ultime chiamate* |
+| `allarmeCritico` | off | Critical alert at first start (then the Home switch decides) |
+| `ripetizioneCampanello` | off | Doorbell repeat at first start |
+| `secondiAllerta` | 30 | Maximum length of critical alert and repeat (5–120 s) |
+| `intervalloRipetizione` | 2 | Seconds between repeated rings (2–30) |
 | `logFfmpeg` | off | Writes ffmpeg reports to `ring-intercom/ffmpeg/` |
 | `debug` | off | Debug logging (also of ring-client-api) |
 
@@ -88,6 +106,9 @@ In `~/.homebridge/ring-intercom/`: `token`, `stato.json` (switch states), `chiam
 ## Notes
 
 - **Push notifications fix**: ring-client-api 14.3.0 pins `@eneris/push-receiver` 4.3.0, which cannot decrypt Ring push notifications ([dgreif/ring#1877](https://github.com/dgreif/ring/issues/1877)). This plugin depends on 4.4.0 and redirects that one import with a Node resolve hook (`module.registerHooks`, Node 22.15+). [verified]
+- **Test call**: create an empty file `prova-chiamata` in `~/.homebridge/ring-intercom/` and the plugin behaves as if a call had arrived (analysis, doorbell, alerts), without Ring.
+- **Ding subscription**: ring-client-api subscribes the intercom to dings once, only when Ring reports it as not subscribed, and possibly before the new push token is registered, so Ring can keep sending to an old token ([dgreif/ring#1824](https://github.com/dgreif/ring/pull/1824)). This plugin subscribes again 10 s after start, after every push token change and every 6 hours. [verified: no dings for a day, dings back after a fresh client and the re-subscription]
+- **No ding notifications?** Ring limits how many client devices can receive push notifications, and every new login adds one. In the Ring app open *Control Center → Authorized Client Devices*, remove the old Homebridge entries (this plugin shows up as *Homebridge Ring Intercom Filter*), log in again from the plugin settings and restart the child bridge. See the [ring-client-api notification troubleshooting](https://github.com/dgreif/ring/wiki/Notification-Troubleshooting). At start the log says whether the push-receiver fix is active.
 - The Home snapshot is the last frame saved from a call: the plugin never turns the video on just to refresh the thumbnail.
 - The intercom digitises one video signal: opening the live view in the Ring app during the analysis seconds can make one of the two see black.
 - Notifications of the Ring app on the phone cannot be filtered: to get only the filtered ones, turn off ding alerts in the Ring app and use Home.

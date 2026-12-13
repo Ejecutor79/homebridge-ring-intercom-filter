@@ -38,6 +38,7 @@ import { appApi } from 'ring-client-api/rest-client';
 import { StreamingSession } from 'ring-client-api/streaming/streaming-session';
 import { setFfmpegPath } from 'ring-client-api/ffmpeg';
 import { useLogger, enableDebug } from 'ring-client-api/util';
+import loggerPush from '@eneris/push-receiver/dist/utils/logger.js';
 import { defaultFfmpegPath } from '@homebridge/camera-utils';
 import { Telecamera, Riproduzione } from './camera.js';
 
@@ -135,6 +136,10 @@ class RingIntercomFilterPlatform {
       videoGamma: clamp(this.config.videoGamma, 0.3, 3, 0.75),
       filtroAudio: this.config.filtroAudio !== false,
       registraChiamate: this.config.registraChiamate === true,
+      allarmeCritico: this.config.allarmeCritico === true,
+      ripetizioneCampanello: this.config.ripetizioneCampanello === true,
+      secondiAllerta: clamp(this.config.secondiAllerta, 5, 120, 30),
+      intervalloRipetizione: clamp(this.config.intervalloRipetizione, 2, 30, 2),
       durataRegistrazione: clamp(this.config.durataRegistrazione, 5, 120, 20),
       registrazioniDaTenere: clamp(this.config.registrazioniDaTenere, 1, 20, 4),
     };
@@ -144,6 +149,8 @@ class RingIntercomFilterPlatform {
     if (this.stato.miglioraVideo === undefined) this.stato.miglioraVideo = this.opz.correzioneVideo;
     if (this.stato.miglioraAudio === undefined) this.stato.miglioraAudio = this.opz.filtroAudio;
     if (this.stato.registra === undefined) this.stato.registra = this.opz.registraChiamate;
+    if (this.stato.allarme === undefined) this.stato.allarme = this.opz.allarmeCritico;
+    if (this.stato.ripeti === undefined) this.stato.ripeti = this.opz.ripetizioneCampanello;
 
     api.on('didFinishLaunching', () => {
       this.avvia().catch((e) => {
@@ -166,8 +173,10 @@ class RingIntercomFilterPlatform {
     // ronzio di rete: 50 Hz con le armoniche fino a 1,2 kHz (misurato il 11/12/2026), tagli stretti che
     // lasciano la voce, piu' passa-alto, passa-basso e riduzione del rumore
     if (!this.stato.miglioraAudio) return null;
-    const tagli = Array.from({ length: 24 }, (_, i) => `equalizer=f=${50 * (i + 1)}:t=q:w=8:g=-35`);
-    return [...tagli, 'highpass=f=120', 'lowpass=f=3600', 'afftdn=nf=-30'].join(',');
+    // tagli larghi 4 Hz sui multipli di 50 Hz: con la larghezza in proporzione alla frequenza (t=q)
+    // i tagli sopra i 400 Hz si sovrapponevano e cancellavano la voce (fino a -69 dB tra 175 e 1500 Hz)
+    const tagli = Array.from({ length: 24 }, (_, i) => `equalizer=f=${50 * (i + 1)}:t=h:w=4:g=-30`);
+    return [...tagli, 'highpass=f=120', 'lowpass=f=3600', 'afftdn=nf=-40:nr=10'].join(',');
   }
 
   configureAccessory(accessory) {
@@ -216,6 +225,11 @@ class RingIntercomFilterPlatform {
       logError: (m) => this.log.warn('[ring]', m?.message || m),
     });
     if (this.config.debug) enableDebug();
+    // ring-client-api imposta il suo gestore degli errori sul logger di push-receiver che ha caricato:
+    // se e' quello della 4.4.0 di questo plugin, le notifiche di Ring si possono decifrare
+    const lp = loggerPush.default || loggerPush;
+    if (String(lp.error).includes('ECONNRESET')) this.log.info('Notifiche Ring: push-receiver 4.4.0 attivo.');
+    else this.log.warn('Notifiche Ring: push-receiver 4.4.0 NON in uso - push notifications may not work (dgreif/ring#1877).');
 
     const candidati = [this.config.ffmpegPath, defaultFfmpegPath, '/usr/local/bin/ffmpeg'].filter(Boolean);
     const ffmpeg = candidati.find((f) => { try { return fs.existsSync(f); } catch { return false; } }) || candidati[0];
@@ -236,11 +250,17 @@ class RingIntercomFilterPlatform {
     this.WebrtcConnection = await loadWebrtcConnection();
     this.ring = new RingApi({
       refreshToken: token,
-      controlCenterDisplayName: 'Homebridge Citofono',
+      controlCenterDisplayName: 'Homebridge Ring Intercom Filter',
       cameraStatusPollingSeconds: 600,
       ffmpegPath: this.ffmpeg || undefined,
     });
+    this.ultimoTokenNotifiche = this.tokenNotifiche(token);
     this.ring.onRefreshTokenUpdated.subscribe(({ newRefreshToken }) => {
+      const nuovo = this.tokenNotifiche(newRefreshToken);
+      if (nuovo && nuovo !== this.ultimoTokenNotifiche) {
+        if (this.ultimoTokenNotifiche !== undefined && this.intercom) this.iscrivi(this.intercom, 'nuovo token delle notifiche', 5000);
+        this.ultimoTokenNotifiche = nuovo;
+      }
       try { this.salvaToken(newRefreshToken); this.log.debug('Token Ring aggiornato.'); } catch (e) { this.log.error('Token non salvato:', e.message); }
     });
 
@@ -266,6 +286,39 @@ class RingIntercomFilterPlatform {
     ic.onDing.subscribe(() => { this.gestisciChiamata().catch((e) => this.log.error('Errore nella chiamata:', e?.message || e)); });
     ic.onUnlocked.subscribe(() => this.log.info('Portone aperto (dall\'app Ring o da Casa).'));
     ic.onBatteryLevel.subscribe((b) => this.aggiornaBatteria(b));
+
+    // Iscrizione alle chiamate (dgreif/ring#1824): ring-client-api la fa una volta sola e solo se
+    // Ring dice "subscribed: false", e puo' farla prima che il token delle notifiche sia registrato
+    // (PATCH clients_api/device): Ring la lega al token vecchio e non manda piu' nulla.
+    // Qui si rifa' dopo la registrazione, a ogni cambio di token delle notifiche e ogni 6 ore.
+    this.log.debug(`Iscrizione alle chiamate secondo Ring: ${ic.initialData?.subscribed}`);
+    this.iscrivi(ic, 'avvio', 10000);
+
+    // Prova senza Ring: se compare il file "prova-chiamata" nella cartella del plugin,
+    // il plugin si comporta come se fosse arrivata una chiamata (analisi del video, campanello)
+    const prova = path.join(this.dir, 'prova-chiamata');
+    setInterval(() => {
+      if (!fs.existsSync(prova)) return;
+      try { fs.unlinkSync(prova); } catch { /* niente */ }
+      this.log.info('Chiamata di prova (file prova-chiamata).');
+      this.gestisciChiamata()
+        .catch((e) => this.log.error('Errore nella chiamata di prova:', e?.message || e));
+    }, 2000).unref?.();
+    setInterval(() => this.iscrivi(ic, 'controllo periodico', 0), 6 * 3600 * 1000).unref?.();
+  }
+
+  iscrivi(ic, motivo, ritardo) {
+    clearTimeout(this.timerIscrizione);
+    this.timerIscrizione = setTimeout(() => {
+      ic.subscribeToDingEvents()
+        .then(() => this.log.info(`Notifiche delle chiamate: iscrizione confermata da Ring (${motivo}).`))
+        .catch((e) => this.log.warn('Notifiche delle chiamate: iscrizione non riuscita -', e?.message || e));
+    }, ritardo);
+  }
+
+  // token FCM contenuto nel token di Ring (credenziali delle notifiche), senza mostrarlo
+  tokenNotifiche(token) {
+    try { return JSON.parse(Buffer.from(token, 'base64').toString()).pnc?.fcm?.token || null; } catch { return null; }
   }
 
   // ---------------------------------------------------------------- accessori
@@ -362,6 +415,15 @@ class RingIntercomFilterPlatform {
     interruttore('Filtro audio', 'filtro-audio', 'miglioraAudio');
     interruttore('Registrazione chiamate', 'registrazione-chiamate', 'registra');
 
+    interruttore('Allarme critico', 'allarme-critico', 'allarme');
+    interruttore('Ripetizione campanello', 'ripetizione-campanello', 'ripeti');
+
+    // Sensore di allagamento usato come allarme: Casa manda per questi sensori una notifica
+    // critica, che suona anche con il telefono in silenzioso o in Full immersion
+    const all = this.accessorio('Chiamata citofono', 'allarme-chiamata', keep);
+    this.sensoreAllarme = this.servizio(all, Service.LeakSensor, 'Chiamata citofono', 'allarme-chiamata');
+    this.sensoreAllarme.updateCharacteristic(Characteristic.LeakDetected, Characteristic.LeakDetected.LEAK_NOT_DETECTED);
+
     // Telecamera "Ultime chiamate": c'e' solo con "Registrazione chiamate" acceso
     if (this.stato.registra) this.preparaUltime(this.accessorio('Ultime chiamate', 'ultime-chiamate', keep, this.hap.Categories.IP_CAMERA));
 
@@ -411,6 +473,7 @@ class RingIntercomFilterPlatform {
   }
 
   async apriPortone() {
+    this.fermaAllerta('portone aperto');
     const { Characteristic } = this.hap;
     const S = Characteristic.LockCurrentState, T = Characteristic.LockTargetState;
     try {
@@ -443,6 +506,36 @@ class RingIntercomFilterPlatform {
     this.telecamera.suona();
   }
 
+  // Allarme critico (sensore di allagamento) e campanello ripetuto: seguono sempre il campanello
+  // (decide il filtro: spento = tutte le chiamate, acceso = solo quelle con video), finche' non si apre
+  // la visione dal vivo o il portone, al massimo per secondiAllerta
+  allerta() {
+    const { Characteristic } = this.hap;
+    if (!this.stato.allarme && !this.stato.ripeti) return;
+    this.fermaAllerta();
+    this.allertaAttiva = true;
+    const parti = [];
+    if (this.stato.allarme && this.sensoreAllarme) {
+      this.sensoreAllarme.updateCharacteristic(Characteristic.LeakDetected, Characteristic.LeakDetected.LEAK_DETECTED);
+      parti.push('allarme critico');
+    }
+    if (this.stato.ripeti) {
+      this.timerRipeti = setInterval(() => this.suona(), this.opz.intervalloRipetizione * 1000);
+      parti.push(`campanello ogni ${this.opz.intervalloRipetizione} s`);
+    }
+    this.timerAllerta = setTimeout(() => this.fermaAllerta('tempo scaduto'), this.opz.secondiAllerta * 1000);
+    this.log.info(`Allerta: ${parti.join(' e ')} (per ${this.opz.secondiAllerta} s o fino alla risposta).`);
+  }
+
+  fermaAllerta(motivo) {
+    const { Characteristic } = this.hap;
+    clearInterval(this.timerRipeti);
+    clearTimeout(this.timerAllerta);
+    this.sensoreAllarme?.updateCharacteristic(Characteristic.LeakDetected, Characteristic.LeakDetected.LEAK_NOT_DETECTED);
+    if (this.allertaAttiva && motivo) this.log.info(`Allerta finita: ${motivo}.`);
+    this.allertaAttiva = false;
+  }
+
   segnalaVicini() {
     const { Characteristic } = this.hap;
     this.sensore.updateCharacteristic(Characteristic.MotionDetected, true);
@@ -467,7 +560,7 @@ class RingIntercomFilterPlatform {
     try {
       // l'analisi parte subito: l'istantanea della notifica aspetta il suo fotogramma
       this.analisiPromise = this.analizzaVideo(id);
-      if (!filtro) { this.suona(); suonato = true; }
+      if (!filtro) { this.suona(); this.allerta(); suonato = true; }
       this.log.info(`Chiamata ricevuta${filtro ? ': controllo il video...' : ' (filtro spento: campanello suonato, controllo il video per prova).'}`);
 
       let misure;
@@ -480,7 +573,7 @@ class RingIntercomFilterPlatform {
 
       if (filtro) {
         if (video === false) this.segnalaVicini();
-        else { this.suona(); suonato = true; }
+        else { this.suona(); this.allerta(); suonato = true; }
       } else if (video === false) {
         this.segnalaVicini();
       }
@@ -527,7 +620,10 @@ class RingIntercomFilterPlatform {
   // Fotogramma per la notifica e la miniatura di Casa: aspetta l'analisi in corso
   async fotoPerIstantanea() {
     if (this.analisiInCorso && this.analisiPromise) {
-      await Promise.race([this.analisiPromise.catch(() => null), sleep(9000)]);
+      // Casa vuole la risposta entro circa 5 s: se l'analisi non e' finita si usa il fotogramma
+      // che ffmpeg sta gia' scrivendo per questa chiamata (aggiornato man mano)
+      await Promise.race([this.analisiPromise.catch(() => null), sleep(4000)]);
+      if (this.analisiInCorso && this.jpgInCorso && fs.existsSync(this.jpgInCorso)) return this.jpgInCorso;
     }
     const files = fs.readdirSync(this.fotoDir).filter((f) => f.endsWith('.jpg')).sort();
     return files.length ? path.join(this.fotoDir, files[files.length - 1]) : null;
@@ -551,6 +647,7 @@ class RingIntercomFilterPlatform {
     const tmpDir = path.join(this.dir, 'tmp');
     fs.mkdirSync(tmpDir, { recursive: true });
     const jpg = path.join(tmpDir, `${id}.jpg`);
+    this.jpgInCorso = jpg;
     if (this.ffmpeg) {
       const fps = 2;
       const nFotogrammi = this.opz.secondiAnalisi * fps + 2;

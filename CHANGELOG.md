@@ -7,7 +7,12 @@ First public release, after two weeks of tests with real calls on one installati
 - Video doorbell *Citofono* with ding notification, snapshot, live video (WebRTC), two-way audio and battery level.
 - Filter for calls without video (calls for other apartments): switch *Filtro chiamate vicini* (off by default) and motion sensor *Chiamata altri appartamenti*.
 - Separate lock accessory *Portone* that opens the door through Ring.
-- Switches *Correzione immagine* (ffmpeg `eq`, live view re-encoded to H.264 Baseline) and *Filtro audio* (50 Hz mains hum filter).
+- Switches *Correzione immagine* (ffmpeg `eq`, live view re-encoded to H.264 Baseline) and *Filtro audio* (50 Hz mains hum filter with 4 Hz wide notches, so the voice is not affected).
 - Switch *Registrazione chiamate*: records calls with video and live views, with date and time on the picture; camera *Ultime chiamate* plays the last recordings in a loop and is shown only while recording is on.
 - Ring login from the Homebridge UI (custom settings page with 2-step verification) or with the `ring-intercom-login` command.
-- Fix for Ring push notifications that could not be decrypted (dgreif/ring#1877): `@eneris/push-receiver` 4.4.0 through a Node resolve hook.
+- Fix for Ring push notifications that could not be decrypted (dgreif/ring#1877): `@eneris/push-receiver` 4.4.0 through a Node resolve hook, with a check at start in the log.
+- Intercom re-subscribed to dings after the push token is registered, after every token change and every 6 hours (see dgreif/ring#1824).
+- Optional critical alert (leak sensor *Chiamata citofono*) and doorbell repeat, following the video filter and stopping when the live view or the door is opened.
+- Live view re-encoded at the resolution, frame rate and bitrate requested by Home, so it also works away from home through the home hub.
+- Notification snapshot answered within about 4 s, using the frame of the current call when the analysis is still running.
+- Test call: empty file `prova-chiamata` in the plugin folder.
