@@ -28,7 +28,7 @@
  * (ultime 50 notifiche grezze di Ring), foto/ (fotogramma di ogni chiamata).
  */
 import fs from 'node:fs';
-import { execFile } from 'node:child_process';
+import { execFile, execFileSync } from 'node:child_process';
 import { promisify } from 'node:util';
 import { createHash } from 'node:crypto';
 import path from 'node:path';
@@ -231,12 +231,10 @@ class RingIntercomFilterPlatform {
     if (String(lp.error).includes('ECONNRESET')) this.log.info('Notifiche Ring: push-receiver 4.4.0 attivo.');
     else this.log.warn('Notifiche Ring: push-receiver 4.4.0 NON in uso - push notifications may not work (dgreif/ring#1877).');
 
-    const candidati = [this.config.ffmpegPath, defaultFfmpegPath, '/usr/local/bin/ffmpeg'].filter(Boolean);
-    const ffmpeg = candidati.find((f) => { try { return fs.existsSync(f); } catch { return false; } }) || candidati[0];
-    this.ffmpeg = fs.existsSync(ffmpeg) ? ffmpeg : null;
-    if (this.ffmpeg) this.log.info(`ffmpeg: ${this.ffmpeg}`);
+    this.ffmpeg = this.trovaFfmpeg();
     if (this.ffmpeg) setFfmpegPath(this.ffmpeg);
-    else this.log.warn(`ffmpeg non trovato (${ffmpeg}): l'analisi usera' solo il flusso video, senza fotogrammi.`);
+    else this.log.warn('ffmpeg non trovato - ffmpeg not found: install ffmpeg (with libx264 and libopus) or set ffmpegPath. '
+      + "Senza ffmpeg l'analisi usa solo il flusso video e la visione dal vivo non funziona.");
 
     // con "logFfmpeg": ogni ffmpeg scrive il suo registro in ring-intercom/ffmpeg/ (per le diagnosi)
     if (this.config.logFfmpeg) {
@@ -762,6 +760,27 @@ class RingIntercomFilterPlatform {
       this.togli(f.replace(/\.ts$/, '.jpg'));
     }
     this.log.info(`${tipo} registrata (${path.basename(finale)}); in archivio ${Math.min(tutte.length, this.opz.registrazioniDaTenere)}.`);
+  }
+
+  // ffmpeg da usare: quello delle impostazioni, poi ffmpeg-for-homebridge, poi quello di sistema.
+  // ffmpeg-for-homebridge scarica il programma con uno script di installazione: se npm non lo
+  // esegue (npm 11 con gli script bloccati) il file manca, e si ripiega su quello di sistema.
+  trovaFfmpeg() {
+    const candidati = [this.config.ffmpegPath, defaultFfmpegPath, '/usr/local/bin/ffmpeg', '/opt/homebrew/bin/ffmpeg', '/usr/bin/ffmpeg']
+      .filter((f, i, a) => f && a.indexOf(f) === i);
+    for (const f of candidati) {
+      try {
+        if (f.includes('/') && !fs.existsSync(f)) continue;
+        const encoder = execFileSync(f, ['-hide_banner', '-encoders'], { timeout: 10000, maxBuffer: 4 << 20, stdio: ['ignore', 'pipe', 'ignore'] }).toString();
+        const mancano = ['libx264', 'libopus'].filter((e) => !encoder.includes(e));
+        if (mancano.length) { this.log.warn(`ffmpeg ${f} senza ${mancano.join(' e ')}: provo il prossimo.`); continue; }
+        if (f !== candidati[0] && candidati[0] === this.config.ffmpegPath) this.log.warn(`ffmpegPath ${candidati[0]} non utilizzabile.`);
+        if (f !== defaultFfmpegPath && !this.config.ffmpegPath) this.log.warn(`ffmpeg-for-homebridge non disponibile: uso ${f}.`);
+        this.log.info(`ffmpeg: ${f}`);
+        return f;
+      } catch { /* non parte: il prossimo */ }
+    }
+    return null;
   }
 
   // Cerca una volta un ffmpeg con drawtext e un font; senza, le registrazioni restano senza scritta

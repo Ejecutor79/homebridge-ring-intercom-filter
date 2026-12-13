@@ -1,7 +1,7 @@
 {
   "name": "homebridge-ring-intercom-filter",
   "displayName": "Ring Intercom Filter",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "Ring Intercom Video in Apple Home as a video doorbell, with a filter for calls meant for other apartments (calls without video), door lock, image and hum correction, recordings",
   "author": "Ejecutor79",
   "homepage": "https://github.com/Ejecutor79/homebridge-ring-intercom-filter#readme",

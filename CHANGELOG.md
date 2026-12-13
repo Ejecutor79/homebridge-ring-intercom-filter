@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.0.1 - 2026-12-13
+
+- ffmpeg fallback: if the binary of ffmpeg-for-homebridge is missing (its download script is not run when npm blocks install scripts) or lacks libx264/libopus, the plugin uses the system ffmpeg (`/usr/local/bin`, `/opt/homebrew/bin`, `/usr/bin`) and says so in the log.
+
 ## 1.0.0 - 2026-12-12
 
 First public release, after two weeks of tests with real calls on one installation.

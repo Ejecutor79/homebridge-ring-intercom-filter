@@ -79,7 +79,7 @@ The token is never printed or logged.
 | Option | Default | Meaning |
 |---|---|---|
 | `intercomName` | first intercom | Name of the Ring Intercom in the Ring app |
-| `ffmpegPath` | ffmpeg-for-homebridge | ffmpeg used for analysis and streaming |
+| `ffmpegPath` | ffmpeg-for-homebridge | ffmpeg used for analysis and streaming; if that binary is missing or lacks libx264/libopus, the system ffmpeg is used |
 | `ffmpegTextPath` | auto | ffmpeg with drawtext for the recording timestamp |
 | `secondiAnalisi` | 4 | Seconds of video analysed at every call (2–10) |
 | `timeoutSecondi` | 15 | Maximum time for the analysis (5–30) |
