@@ -5,12 +5,14 @@
   "headerDisplay": "Ring Intercom Video in Apple Home as a video doorbell, with a filter for calls meant for other apartments (calls without video). Log in to Ring above; the token is kept in ~/.homebridge/ring-intercom/token. - Ring Intercom Video in Casa come videocitofono, con filtro per le chiamate degli altri appartamenti.",
   "schema": {
     "type": "object",
+    "required": [
+      "name"
+    ],
     "properties": {
       "name": {
         "title": "Nome - Name",
         "type": "string",
-        "default": "Citofono",
-        "required": true
+        "default": "Citofono"
       },
       "intercomName": {
         "title": "Nome del Ring Intercom nell'app (vuoto = il primo) - Intercom name",

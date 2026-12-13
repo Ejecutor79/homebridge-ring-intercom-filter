@@ -3,6 +3,7 @@
 ## 1.0.1 - 2026-12-13
 
 - ffmpeg fallback: if the binary of ffmpeg-for-homebridge is missing (its download script is not run when npm blocks install scripts) or lacks libx264/libopus, the plugin uses the system ffmpeg (`/usr/local/bin`, `/opt/homebrew/bin`, `/usr/bin`) and says so in the log.
+- Config schema: `required` moved to the object level (`"required": ["name"]`).
 - Video decision: when both are measured, a call counts as "with video" only if contrast and bitrate are both above their thresholds. A call arriving while a live view was open gave bright frames with contrast 55 but 39 kbit/s and rang as a call with video.
 
 ## 1.0.0 - 2026-12-12
