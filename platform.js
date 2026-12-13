@@ -98,9 +98,13 @@ export function parseSignalStats(text) {
 }
 
 // Decisione: true = c'e' video, false = solo nero, null = non verificabile.
+// Video vero = contrasto E flusso sopra soglia (quando ci sono tutti e due). Con la visione dal vivo
+// aperta al momento della chiamata si sono visti fotogrammi chiari con contrasto 55 ma solo 39 kbit/s.
 export function decidi(misure, soglie) {
+  const conFlusso = misure.pacchetti >= 5 && misure.kbps !== null && misure.kbps !== undefined;
+  if (misure.stats && conFlusso) return misure.stats.contrasto >= soglie.contrasto && misure.kbps >= soglie.kbps;
   if (misure.stats) return misure.stats.contrasto >= soglie.contrasto;
-  if (misure.pacchetti >= 5 && misure.kbps !== null) return misure.kbps >= soglie.kbps;
+  if (conFlusso) return misure.kbps >= soglie.kbps;
   return null;
 }
 

@@ -85,6 +85,8 @@ The token is never printed or logged.
 | `timeoutSecondi` | 15 | Maximum time for the analysis (5–30) |
 | `sogliaContrasto` | 30 | Contrast (YHIGH − YLOW) above which the call has video |
 | `sogliaKbps` | 60 | Video bitrate (kbit/s) above which the call has video |
+
+When both are measured, a call has video only if contrast and bitrate are both above their thresholds.
 | `secondiSensore` | 15 | Seconds the motion sensor stays on |
 | `fotoDaTenere` | 60 | Call snapshots kept |
 | `correzioneVideo`, `videoContrasto`, `videoLuminosita`, `videoGamma` | on, 1.6, −0.25, 0.75 | Image correction at first start (then the Home switch decides) |
