@@ -14,9 +14,68 @@ import { generateSrtpOptions, ReturnAudioTranscoder, RtpSplitter, reservePorts }
 import { RtcpSenderInfo, RtcpSrPacket, RtpPacket, SrtpSession, SrtcpSession } from 'werift';
 import { interval, merge, of, Subject } from 'rxjs';
 import { debounceTime, delay, take } from 'rxjs/operators';
+import { firstValueFrom } from 'rxjs';
 
 import IMMAGINE_VUOTA from './media/nessuna-immagine.js';
 const secondi = (t) => ((Date.now() - t) / 1000).toFixed(1);
+
+/**
+ * Un ffmpeg in piu' sulla stessa visione dal vivo (analisi, registrazione) che puo' finire da solo.
+ * Con StreamingSession.startTranscoding l'uscita di un qualsiasi ffmpeg chiude tutta la sessione:
+ * il limite di durata della registrazione interrompeva anche la visione dal vivo.
+ * Restituisce { fine, ferma }: fine si risolve quando ffmpeg e' uscito; null se la chiamata e' gia' chiusa.
+ */
+export async function ffmpegIndipendente(sessione, { ffmpeg, uscita, stdout, log }) {
+  if (sessione.hasEnded) return null;
+  const [videoPort] = await reservePorts({ count: 2 });
+  const [audioPort] = await reservePorts({ count: 2 });
+  const sdp = await Promise.race([
+    firstValueFrom(sessione.connection.onCallAnswered),
+    firstValueFrom(sessione.onCallEnded),
+  ]);
+  if (!sdp || sessione.hasEnded) return null;
+  const opus = sdp.toLowerCase().includes(' opus/');
+  const ingresso = sdp.split('\nm=').slice(1).map((s) => `m=${s}`).join('\n')
+    .replace(/m=audio \d+/, `m=audio ${audioPort}`)
+    .replace(/m=video \d+/, `m=video ${videoPort}`);
+  const ff = spawn(ffmpeg, [
+    '-hide_banner', '-loglevel', 'error', '-protocol_whitelist', 'pipe,udp,rtp,file,crypto',
+    ...(opus ? ['-acodec', 'libopus'] : []), '-f', 'sdp', '-i', 'pipe:0', ...uscita,
+  ], { stdio: ['pipe', 'pipe', 'pipe'] });
+  ff.stdout.on('data', (d) => stdout?.(d));
+  ff.stderr.on('data', (d) => log?.debug('ffmpeg:', String(d).trim()));
+  ff.stdin.on('error', () => {});
+  const invii = [
+    sessione.onAudioRtp.subscribe((rtp) => { sessione.audioSplitter.send(rtp.serialize(), { port: audioPort }).catch(() => {}); }),
+    sessione.onVideoRtp.subscribe((rtp) => { sessione.videoSplitter.send(rtp.serialize(), { port: videoPort }).catch(() => {}); }),
+  ];
+  let uscito = false;
+  let forzatura;
+  const fine = new Promise((resolve) => {
+    const chiudi = () => {
+      if (uscito) return;
+      uscito = true;
+      clearTimeout(forzatura);
+      invii.forEach((i) => i.unsubscribe());
+      resolve();
+    };
+    ff.on('close', chiudi);
+    ff.on('error', (e) => { log?.warn('ffmpeg:', e?.message || e); chiudi(); });
+  });
+  const ferma = () => {
+    if (!uscito && !forzatura) {
+      ff.kill('SIGTERM');
+      forzatura = setTimeout(() => ff.kill('SIGKILL'), 2000);
+    }
+    return fine;
+  };
+  sessione.onCallEnded.pipe(take(1)).subscribe(ferma);
+  ff.stdin.end(ingresso);
+  // un fotogramma chiave ora che ffmpeg parte, e un altro quando e' di sicuro in ascolto
+  sessione.requestKeyFrame();
+  setTimeout(() => { if (!uscito && !sessione.hasEnded) sessione.requestKeyFrame(); }, 1000);
+  return { fine, ferma };
+}
 
 function sessionConfig(srtp) {
   return {
@@ -119,7 +178,9 @@ class SessioneHomeKit {
       }).catch((e) => this.log.error('Correzione immagine non riuscita:', e?.message || e));
     } else {
       const srtp = new SrtpSession(sessionConfig(this.videoSrtp));
-      this.sessione.addSubscriptions(this.sessione.onVideoRtp.subscribe(({ header, payload }) => {
+      this.sessione.addSubscriptions(this.sessione.onVideoRtp.subscribe((originale) => {
+        // copia: il pacchetto e' condiviso con la registrazione, che con un altro payload type lo scartava
+        const { header, payload } = RtpPacket.deSerialize(originale.serialize());
         header.ssrc = this.videoSsrc;
         header.payloadType = request.video.pt;
         if (primo) { primo = false; this.log.info(`Video dal citofono arrivato (${secondi(this.inizio)} s).`); }
@@ -147,13 +208,12 @@ class SessioneHomeKit {
     });
     // con "Registrazione chiamate": video e audio originali della visione dal vivo (massimo 120 s)
     if (this.filtri.registra) {
-      const { file, alTermine } = this.filtri.registra;
-      this.sessione.startTranscoding({
-        audio: ['-c:a', 'aac', '-b:a', '96k'],
-        video: ['-c:v', 'copy'],
-        output: ['-t', '120', '-f', 'mpegts', '-y', file],
-      }).catch(() => {});
-      this.sessione.onCallEnded.pipe(take(1)).subscribe(() => setTimeout(alTermine, 1500));
+      const { file, secondi: durata, alTermine } = this.filtri.registra;
+      ffmpegIndipendente(this.sessione, {
+        ffmpeg: this.ffmpegPath,
+        log: this.log,
+        uscita: ['-c:a', 'aac', '-b:a', '96k', '-c:v', 'copy', '-t', String(durata), '-f', 'mpegts', '-y', file],
+      }).then((r) => r?.fine).then(alTermine).catch((e) => this.log.warn('Registrazione:', e?.message || e));
     }
 
     let altoparlante = false;
@@ -285,6 +345,7 @@ export class Telecamera {
     fs.mkdirSync(path.dirname(file), { recursive: true });
     return {
       file,
+      secondi: 120,
       alTermine: () => this.p.finalizzaRegistrazione(file, id, 'Visione').catch((e) => this.log.warn('Registrazione:', e?.message || e)),
     };
   }

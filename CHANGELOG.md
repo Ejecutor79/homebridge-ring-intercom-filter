@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.0.3 - 2026-12-22
+
+- The video modules (werift and the full ring-client-api) are loaded only after a successful login to Ring, no longer when Homebridge starts the plugin.
+- Live view no longer stops after 120 seconds when *Registrazione chiamate* is on: the recorder now has its own ffmpeg process, and reaching its time limit does not close the Ring session.
+- Calls are recorded for the configured length (`durataRegistrazione`). They stopped after about 5 seconds, when the video analysis ended.
+- Live views opened with *Correzione immagine* off are recorded with video. The RTP packets shared with the recorder were modified for HomeKit, so the recording had audio only and was discarded.
+
 ## 1.0.2 - 2026-12-13
 
 Same changes prepared for 1.0.1, which got stuck in npm's processing and never became installable.

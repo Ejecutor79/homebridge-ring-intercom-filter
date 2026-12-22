@@ -33,14 +33,15 @@ import { promisify } from 'node:util';
 import { createHash } from 'node:crypto';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { RingApi } from 'ring-client-api';
-import { appApi } from 'ring-client-api/rest-client';
-import { StreamingSession } from 'ring-client-api/streaming/streaming-session';
+import { appApi, RingRestClient } from 'ring-client-api/rest-client';
 import { setFfmpegPath } from 'ring-client-api/ffmpeg';
 import { useLogger, enableDebug } from 'ring-client-api/util';
 import loggerPush from '@eneris/push-receiver/dist/utils/logger.js';
 import { defaultFfmpegPath } from '@homebridge/camera-utils';
-import { Telecamera, Riproduzione } from './camera.js';
+
+// Moduli del video (ring-client-api completo, werift, camera.js): si caricano in caricaVideo(),
+// solo dopo un accesso riuscito a Ring. Senza login il plugin resta leggero.
+let RingApi, StreamingSession, WebrtcConnection, Telecamera, Riproduzione, ffmpegIndipendente;
 
 const esegui = promisify(execFile);
 // ffmpeg con drawtext per scrivere data e ora (ffmpeg-for-homebridge non ce l'ha) e font da usare
@@ -73,6 +74,12 @@ function writeJson(file, data) {
 }
 
 // WebrtcConnection non e' esportata dal pacchetto: la si carica dal file.
+async function caricaVideo() {
+  ({ RingApi } = await import('ring-client-api'));
+  ({ StreamingSession } = await import('ring-client-api/streaming/streaming-session'));
+  ({ Telecamera, Riproduzione, ffmpegIndipendente } = await import('./camera.js'));
+  WebrtcConnection = await loadWebrtcConnection();
+}
 async function loadWebrtcConnection() {
   const index = fileURLToPath(import.meta.resolve('ring-client-api'));
   const file = path.join(path.dirname(index), 'streaming', 'webrtc-connection.js');
@@ -249,7 +256,12 @@ class RingIntercomFilterPlatform {
       this.log.info(`Registri di ffmpeg in ${dirLog}`);
     }
 
-    this.WebrtcConnection = await loadWebrtcConnection();
+    // prima l'accesso con il solo client REST: Ring rinnova il token a ogni accesso, quindi si salva subito
+    const accesso = new RingRestClient({ refreshToken: token, controlCenterDisplayName: 'Homebridge Ring Intercom Filter' });
+    token = (await accesso.getCurrentAuth()).refresh_token;
+    accesso.clearTimeouts();
+    this.salvaToken(token);
+    await caricaVideo();
     this.ring = new RingApi({
       refreshToken: token,
       controlCenterDisplayName: 'Homebridge Ring Intercom Filter',
@@ -609,7 +621,7 @@ class RingIntercomFilterPlatform {
       method: 'POST',
       url: appApi('clap/ticket/request/signalsocket'),
     });
-    return new StreamingSession(finta, new this.WebrtcConnection(ticket, finta, {}));
+    return new StreamingSession(finta, new WebrtcConnection(ticket, finta, {}));
   }
 
   // Chiude in anticipo l'analisi se Casa chiede la visione dal vivo
@@ -650,25 +662,26 @@ class RingIntercomFilterPlatform {
     fs.mkdirSync(tmpDir, { recursive: true });
     const jpg = path.join(tmpDir, `${id}.jpg`);
     this.jpgInCorso = jpg;
+    let analisi = null;
     if (this.ffmpeg) {
       const fps = 2;
       const nFotogrammi = this.opz.secondiAnalisi * fps + 2;
       // le misure escono su stdout (un file restava vuoto se ffmpeg veniva chiuso prima di scriverlo)
       const vf = [`fps=${fps}`, 'signalstats', 'metadata=mode=print:file=pipe\\\\:1', this.filtroImmagine].filter(Boolean).join(',');
-      sess.startTranscoding({
-        audio: ['-an'],
-        video: ['-vf', vf, '-q:v', '4'],
-        stdoutCallback: (d) => { m.testoStats += d.toString(); },
-        output: ['-frames:v', String(nFotogrammi), '-update', '1', '-y', jpg],
-      }).catch((e) => this.log.debug('ffmpeg:', e?.message || e));
+      analisi = ffmpegIndipendente(sess, {
+        ffmpeg: this.ffmpeg,
+        log: this.log,
+        stdout: (d) => { m.testoStats += d.toString(); },
+        uscita: ['-an', '-vf', vf, '-q:v', '4', '-frames:v', String(nFotogrammi), '-update', '1', '-y', jpg],
+      }).catch((e) => { this.log.debug('ffmpeg:', e?.message || e); return null; });
     }
     // con "Registrazione chiamate": video e audio originali in un file a parte (secondo ffmpeg)
     const grezzo = this.stato.registra && this.ffmpeg ? path.join(tmpDir, `${id}-chiamata.ts`) : null;
     if (grezzo) {
-      sess.startTranscoding({
-        audio: ['-c:a', 'aac', '-b:a', '96k'],
-        video: ['-c:v', 'copy'],
-        output: ['-t', String(this.opz.durataRegistrazione), '-f', 'mpegts', '-y', grezzo],
+      ffmpegIndipendente(sess, {
+        ffmpeg: this.ffmpeg,
+        log: this.log,
+        uscita: ['-c:a', 'aac', '-b:a', '96k', '-c:v', 'copy', '-t', String(this.opz.durataRegistrazione), '-f', 'mpegts', '-y', grezzo],
       }).catch((e) => this.log.debug('ffmpeg registrazione:', e?.message || e));
     }
 
@@ -699,6 +712,8 @@ class RingIntercomFilterPlatform {
     }
     if (this.interrompiAnalisi) this.log.info('Analisi interrotta: visione dal vivo aperta da Casa.');
 
+    // la sessione puo' restare aperta per la registrazione: l'analisi va chiusa prima di spostare il fotogramma
+    if (analisi) await Promise.race([analisi.then((a) => a?.ferma()), sleep(2500)]);
     m.stats = parseSignalStats(m.testoStats);
     let foto = null;
     if (fs.existsSync(jpg)) {
@@ -717,8 +732,9 @@ class RingIntercomFilterPlatform {
     const limite = primo + this.opz.durataRegistrazione * 1000 + 1000;
     while (!terminata() && !this.interrompiAnalisi && Date.now() < limite) await sleep(250);
     try { sess.stop(); } catch { /* gia' chiusa */ }
+    // liberata subito: chi apre la visione dal vivo non aspetta il salvataggio
+    if (this.sessioneAnalisi === sess) this.sessioneAnalisi = null;
     await sleep(800);
-    this.sessioneAnalisi = null;
     await this.finalizzaRegistrazione(grezzo, id, 'Chiamata');
   }
 

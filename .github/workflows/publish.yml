@@ -1,0 +1,53 @@
+name: Publish to npm
+
+# Publishes the version in package.json when it is not on npm yet, then creates the GitHub release.
+# Authentication uses npm trusted publishing (OIDC): no npm token is stored in this repository.
+on:
+  push:
+    branches: [main]
+    paths: [package.json]
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: publish
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      id-token: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          registry-url: https://registry.npmjs.org
+      - name: Check the version
+        id: check
+        run: |
+          V=$(node -p "require('./package.json').version")
+          echo "version=$V" >> "$GITHUB_OUTPUT"
+          grep -q "^## $V - [0-9]" CHANGELOG.md || { echo "::error::No dated entry for $V in CHANGELOG.md"; exit 1; }
+          if npm view "homebridge-ring-intercom-filter@$V" version 2>/dev/null | grep -qx "$V"; then
+            echo "publish=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "publish=true" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Syntax check
+        run: for f in index.js platform.js camera.js login.js homebridge-ui/server.js; do node --check "$f"; done
+      - name: Publish
+        if: steps.check.outputs.publish == 'true'
+        run: |
+          npm install -g npm@^11.5.1
+          npm publish --access public
+      - name: GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          V: ${{ steps.check.outputs.version }}
+        run: |
+          gh release view "v$V" >/dev/null 2>&1 && exit 0
+          awk -v h="## $V - " 'index($0, h) == 1 {on = 1; next} /^## / {on = 0} on' CHANGELOG.md > notes.md
+          gh release create "v$V" --target "$GITHUB_SHA" --title "v$V" --notes-file notes.md
