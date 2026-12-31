@@ -17,7 +17,7 @@ If your intercom behaves differently (video also on neighbour calls), the filter
 | Accessory | Type | What it does |
 |---|---|---|
 | **Citofono** | Video doorbell | Ding notification with a snapshot, live video, two-way audio, battery level |
-| **Portone** | Lock (separate accessory) | Opens the door (Ring "unlock"). Put it in the same room as the camera: Home shows it under the live view (button with four squares) |
+| **Portone** | Lock (separate accessory) | Opens the door (Ring "unlock"). Put it in the same room as the camera: Home shows it under the live view (button with four squares). If Ring does not answer within 5 seconds the command is cancelled and Home shows an error: the door never opens later |
 | **Filtro chiamate vicini** | Switch | On = calls without video do not ring the doorbell. Off (default) = the doorbell always rings |
 | **Chiamata altri appartamenti** | Motion sensor | Triggers for 15 s on every call without video, filter on or off |
 | **Correzione immagine** | Switch | Image correction (contrast/brightness/gamma) for live view, snapshots and recordings |

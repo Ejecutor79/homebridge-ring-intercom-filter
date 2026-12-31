@@ -33,7 +33,7 @@ import { promisify } from 'node:util';
 import { createHash } from 'node:crypto';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { appApi, RingRestClient } from 'ring-client-api/rest-client';
+import { appApi, commandsApi, RingRestClient } from 'ring-client-api/rest-client';
 import { setFfmpegPath } from 'ring-client-api/ffmpeg';
 import { useLogger, enableDebug } from 'ring-client-api/util';
 import loggerPush from '@eneris/push-receiver/dist/utils/logger.js';
@@ -52,6 +52,10 @@ const FONT = ['/System/Library/Fonts/Supplemental/Arial.ttf', '/Library/Fonts/Ar
 
 const PLUGIN_NAME = 'homebridge-ring-intercom-filter';
 const PLATFORM_NAME = 'RingIntercomFilter';
+
+// Oltre questo tempo il comando di apertura viene abbandonato: il portone non deve mai aprirsi in ritardo.
+// Deve restare sotto i 9 s dopo i quali Homebridge smette di aspettare l'accessorio.
+const SCADENZA_APERTURA_MS = 5000;
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const clamp = (v, lo, hi, def) => {
@@ -384,10 +388,11 @@ class RingIntercomFilterPlatform {
     this.serratura = this.servizio(por, Service.LockMechanism, 'Portone', 'portone');
     const S = Characteristic.LockCurrentState, T = Characteristic.LockTargetState;
     this.serratura.updateCharacteristic(S, S.SECURED).updateCharacteristic(T, T.SECURED);
-    // Risponde subito a Casa (anche da fuori casa, tramite l'hub) e apre in sottofondo
-    this.serratura.getCharacteristic(T).onSet((v) => {
+    // Casa aspetta l'esito: se Ring non risponde entro SCADENZA_APERTURA_MS il comando e' annullato e Casa mostra l'errore
+    this.serratura.getCharacteristic(T).onSet(async (v) => {
       this.log.info(`Comando Portone da Casa: ${v === T.UNSECURED ? 'apri' : 'chiudi'}.`);
       if (v !== T.UNSECURED) {
+        this.apertura?.annulla('annullata da Casa');
         this.serratura.updateCharacteristic(S, S.SECURED);
         return;
       }
@@ -395,8 +400,11 @@ class RingIntercomFilterPlatform {
         this.log.debug('Portone: comando ripetuto da Casa, ignorato.');
         return;
       }
-      this.ultimoSblocco = Date.now();
-      this.apriPortone().catch(() => { /* gia' nel registro */ });
+      // Casa manda spesso lo stesso comando piu' volte insieme: tutti aspettano la stessa apertura
+      if (!this.apertura) this.apriPortone();
+      if (!await this.apertura.esito) {
+        throw new this.hap.HapStatusError(this.hap.HAPStatus.SERVICE_COMMUNICATION_FAILURE);
+      }
     });
 
     this.batteria = this.servizio(cit, Service.Battery, 'Batteria', 'batteria');
@@ -486,24 +494,66 @@ class RingIntercomFilterPlatform {
     }
   }
 
-  async apriPortone() {
+  // Comando di apertura con scadenza. RingIntercom.unlock() non accetta opzioni e senza rete riprova ogni 5 s
+  // senza fine: il portone si aprirebbe da solo al ritorno di internet. allowNoResponse toglie i tentativi sul
+  // comando, il segnale lo annulla anche se la libreria e' ferma prima (rinnovo dell'accesso) o riprova dopo (504, 404).
+  comandoApri(signal) {
+    const richiesta = this.intercom.restClient.request({
+      method: 'PUT',
+      url: commandsApi(`devices/${this.intercom.id}/device_rpc`),
+      json: {
+        command_name: 'device_rpc',
+        request: { jsonrpc: '2.0', method: 'unlock_door', params: { door_id: 0, user_id: 0 } },
+      },
+      allowNoResponse: true,
+      signal,
+    });
+    richiesta.catch(() => { /* esito gestito sotto, anche se arriva dopo la scadenza */ });
+    return Promise.race([richiesta, new Promise((_, no) => {
+      signal.addEventListener('abort', () => no(signal.reason), { once: true });
+    })]);
+  }
+
+  // Avvia l'apertura; this.apertura.esito diventa true solo se Ring ha accettato il comando
+  apriPortone() {
+    const stop = new AbortController();
+    const annulla = (motivo) => stop.abort(new Error(motivo));
+    const scadenza = setTimeout(() => annulla(`nessuna risposta da Ring entro ${SCADENZA_APERTURA_MS / 1000} s, comando annullato`),
+      SCADENZA_APERTURA_MS);
+    const apertura = { annulla };
+    this.apertura = apertura;
+    apertura.esito = this.eseguiApertura(stop.signal).finally(() => {
+      clearTimeout(scadenza);
+      if (this.apertura === apertura) this.apertura = null;
+    });
+    return apertura.esito;
+  }
+
+  async eseguiApertura(signal) {
     this.fermaAllerta('portone aperto');
+    const inizio = Date.now();
+    let riuscita = false;
     const { Characteristic } = this.hap;
     const S = Characteristic.LockCurrentState, T = Characteristic.LockTargetState;
     try {
-      const r = await this.intercom.unlock();
+      const r = await this.comandoApri(signal);
       if (r?.error) {
         this.log.warn(`Portone: Ring ha rifiutato l'apertura (${r.error.data || r.error.message || r.error.code}).`);
       } else {
-        this.log.info('Portone aperto: comando accettato da Ring.');
+        this.log.info(`Portone aperto: comando accettato da Ring in ${((Date.now() - inizio) / 1000).toFixed(1)} s.`);
+        riuscita = true;
+        this.ultimoSblocco = Date.now();
         this.serratura.updateCharacteristic(S, S.UNSECURED);
       }
     } catch (e) {
       this.log.error('Apertura non riuscita:', e?.message || e);
     }
+    // Torna chiuso; dopo un errore toglie anche "Nessuna risposta" da Casa
     setTimeout(() => {
+      if (this.apertura) return; // nuova apertura in corso: ci pensa lei
       this.serratura.updateCharacteristic(T, T.SECURED).updateCharacteristic(S, S.SECURED);
     }, 5000);
+    return riuscita;
   }
 
   aggiornaBatteria(livello) {

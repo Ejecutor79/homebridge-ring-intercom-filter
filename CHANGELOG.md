@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.0.4 - 2026-12-31
+
+- Door opening: the command is given up after 5 seconds. Without internet, ring-client-api tried it again every 5 seconds without end, so the door could open by itself when the connection came back. Now a command that got no answer is cancelled for good, also when the Ring login had to be renewed first.
+- Home waits for the result and shows an error if the door was not opened (before, it always showed success).
+- "Close" cancels an opening that is still waiting for Ring.
+- The log says how long Ring took to accept the command.
+
 ## 1.0.3 - 2026-12-22
 
 - The video modules (werift and the full ring-client-api) are loaded only after a successful login to Ring, no longer when Homebridge starts the plugin.
