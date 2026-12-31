@@ -77,6 +77,11 @@
         "type": "boolean",
         "default": false
       },
+      "videoLeggero": {
+        "title": "Video dal vivo leggero, adatto alla rete mobile - Light live video, for mobile networks",
+        "type": "boolean",
+        "default": true
+      },
       "correzioneVideo": {
         "title": "Correzione immagine all'avvio (poi decide l'interruttore in Casa) - Image correction",
         "type": "boolean",

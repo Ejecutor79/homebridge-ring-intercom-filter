@@ -108,6 +108,14 @@ export function parseSignalStats(text) {
   };
 }
 
+// Decisione anticipata: il video e' gia' certo e il campanello non deve aspettare il resto dell'analisi.
+// Servono tutte e due le misure e un flusso di almeno 3 volte la soglia: i primi istanti pesano di piu'
+// sulla media, e una chiamata dei vicini (circa 35 kbit in tutto) non ci arriva. Nel dubbio si aspetta.
+export function videoCerto(misure, soglie) {
+  return !!misure.stats && misure.stats.fotogrammi >= 2 && misure.stats.contrasto >= soglie.contrasto
+    && misure.pacchetti >= 5 && misure.kbps >= soglie.kbps * 3;
+}
+
 // Decisione: true = c'e' video, false = solo nero, null = non verificabile.
 // Video vero = contrasto E flusso sopra soglia (quando ci sono tutti e due). Con la visione dal vivo
 // aperta al momento della chiamata si sono visti fotogrammi chiari con contrasto 55 ma solo 39 kbit/s.
@@ -145,6 +153,7 @@ class RingIntercomFilterPlatform {
       sogliaKbps: clamp(this.config.sogliaKbps, 1, 5000, 60),
       secondiSensore: clamp(this.config.secondiSensore, 5, 120, 15),
       fotoDaTenere: clamp(this.config.fotoDaTenere, 0, 500, 60),
+      videoLeggero: this.config.videoLeggero !== false,
       correzioneVideo: this.config.correzioneVideo !== false,
       videoContrasto: clamp(this.config.videoContrasto, 0.5, 3, 1.6),
       videoLuminosita: clamp(this.config.videoLuminosita, -1, 1, -0.25),
@@ -171,7 +180,7 @@ class RingIntercomFilterPlatform {
       this.avvia().catch((e) => {
         const msg = e?.message || String(e);
         this.log.error('Avvio non riuscito:', msg);
-        if (/refresh token/i.test(msg)) this.log.error('Login Ring non valido o scaduto: rifai il login dalle impostazioni del plugin (o con ring-intercom-login) e riavvia Homebridge.');
+        if (/refresh token/i.test(msg) && !/has been kept/i.test(msg)) this.log.error('Login Ring non valido o scaduto: rifai il login dalle impostazioni del plugin (o con ring-intercom-login) e riavvia Homebridge.');
       });
     });
     api.on('shutdown', () => { try { this.ring?.disconnect(); } catch { /* niente */ } });
@@ -262,7 +271,14 @@ class RingIntercomFilterPlatform {
 
     // prima l'accesso con il solo client REST: Ring rinnova il token a ogni accesso, quindi si salva subito
     const accesso = new RingRestClient({ refreshToken: token, controlCenterDisplayName: 'Homebridge Ring Intercom Filter' });
-    token = (await accesso.getCurrentAuth()).refresh_token;
+    for (;;) {
+      try { token = (await accesso.getCurrentAuth()).refresh_token; break; } catch (e) {
+        // server di Ring in errore ma login ancora valido (ring-client-api 15): si riprova, senza chiedere un nuovo login
+        if (!/has been kept/i.test(e?.message || '')) throw e;
+        this.log.warn(`${e.message} Riprovo tra 60 s.`);
+        await sleep(60000);
+      }
+    }
     accesso.clearTimeouts();
     this.salvaToken(token);
     await caricaVideo();
@@ -716,8 +732,9 @@ class RingIntercomFilterPlatform {
     if (this.ffmpeg) {
       const fps = 2;
       const nFotogrammi = this.opz.secondiAnalisi * fps + 2;
+      // direct=1: ogni misura esce subito, serve alla decisione anticipata
       // le misure escono su stdout (un file restava vuoto se ffmpeg veniva chiuso prima di scriverlo)
-      const vf = [`fps=${fps}`, 'signalstats', 'metadata=mode=print:file=pipe\\\\:1', this.filtroImmagine].filter(Boolean).join(',');
+      const vf = [`fps=${fps}`, 'signalstats', 'metadata=mode=print:direct=1:file=pipe\\\\:1', this.filtroImmagine].filter(Boolean).join(',');
       analisi = ffmpegIndipendente(sess, {
         ffmpeg: this.ffmpeg,
         log: this.log,
@@ -738,7 +755,10 @@ class RingIntercomFilterPlatform {
     // aspetta il video per qualche secondo, al massimo timeoutSecondi in tutto
     const limite = inizio + this.opz.timeoutSecondi * 1000;
     while (!finito && !this.interrompiAnalisi && Date.now() < limite) {
-      if (m.primo && Date.now() - m.primo >= this.opz.secondiAnalisi * 1000 + 1000) break;
+      const passati = m.primo ? Date.now() - m.primo : 0;
+      if (passati >= this.opz.secondiAnalisi * 1000 + 1000) break;
+      if (passati >= 1200 && videoCerto({ pacchetti: m.pacchetti, kbps: (m.byte * 8) / passati, stats: parseSignalStats(m.testoStats) },
+        { contrasto: this.opz.sogliaContrasto, kbps: this.opz.sogliaKbps })) break;
       await sleep(200);
     }
     const fine = Date.now();

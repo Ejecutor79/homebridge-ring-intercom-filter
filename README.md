@@ -45,7 +45,7 @@ A truly phone-call-like screen is not possible: on iOS it is reserved to apps us
 
 ## Image and audio
 
-- **Image**: the Elvox camera gives an over-exposed picture. With *Correzione immagine* on, ffmpeg applies `eq` (contrast 1.6, brightness −0.25, gamma 0.75, all configurable) and the live view is re-encoded to H.264 Baseline.
+- **Image**: the Elvox camera gives an over-exposed picture. With *Correzione immagine* on, ffmpeg applies `eq` (contrast 1.6, brightness −0.25, gamma 0.75, all configurable) and the live view is re-encoded to H.264 Baseline. The live view is always re-encoded to a light video, because the original stream is too heavy for mobile networks (see `videoLeggero`).
 - **Audio**: with *Filtro audio* on, the audio to Home goes through 24 notches 4 Hz wide on the multiples of 50 Hz (up to 1.2 kHz; −25 to −39 dB on the hum, about −2 dB in between), a 120 Hz high-pass, a 3.6 kHz low-pass and mild `afftdn` noise reduction. European 50 Hz mains only.
 
 ## Recordings and "Ultime chiamate"
@@ -81,7 +81,7 @@ The token is never printed or logged.
 | `intercomName` | first intercom | Name of the Ring Intercom in the Ring app |
 | `ffmpegPath` | ffmpeg-for-homebridge | ffmpeg used for analysis and streaming; if that binary is missing or lacks libx264/libopus, the system ffmpeg is used |
 | `ffmpegTextPath` | auto | ffmpeg with drawtext for the recording timestamp |
-| `secondiAnalisi` | 4 | Seconds of video analysed at every call (2–10) |
+| `secondiAnalisi` | 4 | Seconds of video analysed at every call (2–10). When the video is clearly there the doorbell rings earlier |
 | `timeoutSecondi` | 15 | Maximum time for the analysis (5–30) |
 | `sogliaContrasto` | 30 | Contrast (YHIGH − YLOW) above which the call has video |
 | `sogliaKbps` | 60 | Video bitrate (kbit/s) above which the call has video |
@@ -89,6 +89,7 @@ The token is never printed or logged.
 When both are measured, a call has video only if contrast and bitrate are both above their thresholds.
 | `secondiSensore` | 15 | Seconds the motion sensor stays on |
 | `fotoDaTenere` | 60 | Call snapshots kept |
+| `videoLeggero` | on | Light live video (at most 640x360, 15 fps, 150 kbit/s) for mobile networks. Off = at home the original Ring stream (about 1500 kbit/s) |
 | `correzioneVideo`, `videoContrasto`, `videoLuminosita`, `videoGamma` | on, 1.6, −0.25, 0.75 | Image correction at first start (then the Home switch decides) |
 | `filtroAudio` | on | Hum filter at first start |
 | `registraChiamate` | off | Recording at first start |
@@ -107,7 +108,7 @@ In `~/.homebridge/ring-intercom/`: `token`, `stato.json` (switch states), `chiam
 
 ## Notes
 
-- **Push notifications fix**: ring-client-api 14.3.0 pins `@eneris/push-receiver` 4.3.0, which cannot decrypt Ring push notifications ([dgreif/ring#1877](https://github.com/dgreif/ring/issues/1877)). This plugin depends on 4.4.0 and redirects that one import with a Node resolve hook (`module.registerHooks`, Node 22.15+). [verified]
+- **Push notifications**: they need `@eneris/push-receiver` 4.4.0 or later; older versions cannot decrypt the Ring notifications ([dgreif/ring#1877](https://github.com/dgreif/ring/issues/1877)). ring-client-api 15 already uses it, so the resolve hook of the previous versions is gone. At start the log says whether the right version is in use. [verified]
 - **Test call**: create an empty file `prova-chiamata` in `~/.homebridge/ring-intercom/` and the plugin behaves as if a call had arrived (analysis, doorbell, alerts), without Ring.
 - **Ding subscription**: ring-client-api subscribes the intercom to dings once, only when Ring reports it as not subscribed, and possibly before the new push token is registered, so Ring can keep sending to an old token ([dgreif/ring#1824](https://github.com/dgreif/ring/pull/1824)). This plugin subscribes again 10 s after start, after every push token change and every 6 hours. [verified: no dings for a day, dings back after a fresh client and the re-subscription]
 - **No ding notifications?** Ring limits how many client devices can receive push notifications, and every new login adds one. In the Ring app open *Control Center → Authorized Client Devices*, remove the old Homebridge entries (this plugin shows up as *Homebridge Ring Intercom Filter*), log in again from the plugin settings and restart the child bridge. See the [ring-client-api notification troubleshooting](https://github.com/dgreif/ring/wiki/Notification-Troubleshooting). At start the log says whether the push-receiver fix is active.

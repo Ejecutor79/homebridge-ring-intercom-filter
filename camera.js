@@ -1,7 +1,8 @@
 /*
  * Telecamera HomeKit del videocitofono (adattata da homebridge-ring,
  * camera-source.ts, licenza MIT, https://github.com/dgreif/ring).
- * Video: i pacchetti H.264 di Ring vanno a HomeKit cosi' come sono (SRTP).
+ * Video: ffmpeg lo ricodifica leggero (opzione videoLeggero, accesa di serie). Con l'opzione spenta e senza
+ * correzione dell'immagine i pacchetti H.264 di Ring vanno a HomeKit cosi' come sono (SRTP).
  * Audio: ffmpeg converte l'audio di Ring in Opus per HomeKit e la voce
  * dall'iPhone verso il citofono (ReturnAudioTranscoder).
  * Istantanee: l'ultimo fotogramma salvato dall'analisi delle chiamate,
@@ -17,6 +18,8 @@ import { debounceTime, delay, take } from 'rxjs/operators';
 import { firstValueFrom } from 'rxjs';
 
 import IMMAGINE_VUOTA from './media/nessuna-immagine.js';
+// video leggero: dimensioni massime e banda (la telecamera del citofono e' 720x576 di bassa qualita')
+const LEGGERO = { w: 640, h: 360, kbps: 150 };
 const secondi = (t) => ((Date.now() - t) / 1000).toFixed(1);
 
 /**
@@ -149,33 +152,38 @@ class SessioneHomeKit {
       this.log.info('Video offerto da Ring: ' + righe.slice(0, 6).join(' | '));
     });
     const { targetAddress, video: { port: videoPort } } = this.prepareRequest;
-    if (this.filtri.immagine) {
+    // Ring manda circa 1500 kbit/s: in rete mobile arriva a scatti, in ritardo o per niente. Quello che chiede
+    // Casa non basta per capirlo (in rete mobile si e' visto sia 640x360 sia 1280x720): di serie e' sempre leggero.
+    const ridotto = this.filtri.leggero || v.width < 1280;
+    if (this.filtri.immagine || ridotto) {
       // video ricodificato da ffmpeg con la correzione dell'immagine, mandato direttamente a Casa (SRTP)
       this.sessione.addSubscriptions(this.sessione.onVideoRtp.subscribe(() => {
-        if (primo) { primo = false; this.log.info(`Video dal citofono arrivato (${secondi(this.inizio)} s), con correzione immagine.`); }
+        if (primo) { primo = false; this.log.info(`Video dal citofono arrivato (${secondi(this.inizio)} s), ricodificato${this.filtri.immagine ? ' con correzione immagine' : ''}.`); }
       }));
       const chiave = Buffer.concat([this.videoSrtp.srtpKey, this.videoSrtp.srtpSalt]).toString('base64');
       // dimensioni, fotogrammi e banda come li chiede Casa: da fuori casa (tramite l'hub) chiede
       // meno banda e uno stream piu' grosso non arriva al telefono
-      const kbps = request.video.max_bit_rate || 800;
-      const fps = Math.min(25, request.video.fps || 25);
-      const w = request.video.width || 1280, h = request.video.height || 720;
+      const kbps = Math.min(request.video.max_bit_rate || 800, this.filtri.leggero ? LEGGERO.kbps : Infinity);
+      // con poca banda meno fotogrammi, cosi' ognuno resta leggibile
+      const fps = Math.min(kbps < 200 ? 15 : 25, request.video.fps || 25);
+      const w = Math.min(request.video.width || 1280, this.filtri.leggero ? LEGGERO.w : Infinity);
+      const h = Math.min(request.video.height || 720, this.filtri.leggero ? LEGGERO.h : Infinity);
       this.log.info(`Video ricodificato per Casa: ${w}x${h}, ${fps} fps, ${kbps} kbit/s.`);
       this.sessione.startTranscoding({
         audio: ['-an'],
         video: [
-          '-vf', `${this.filtri.immagine},scale=${w}:${h}:force_original_aspect_ratio=decrease:force_divisible_by=2,format=yuv420p`,
-          '-c:v', 'libx264', '-preset', 'ultrafast', '-tune', 'zerolatency',
+          '-vf', `${this.filtri.immagine ? `${this.filtri.immagine},` : ''}scale=${w}:${h}:force_original_aspect_ratio=decrease:force_divisible_by=2,format=yuv420p`,
+          '-c:v', 'libx264', '-preset', ridotto ? 'veryfast' : 'ultrafast', '-tune', 'zerolatency',
           '-profile:v', 'baseline', '-level:v', '3.1',
           '-r', String(fps), '-g', String(fps * 2),
-          '-b:v', `${kbps}k`, '-maxrate', `${kbps}k`, '-bufsize', `${kbps * 2}k`,
+          '-b:v', `${kbps}k`, '-maxrate', `${kbps}k`, '-bufsize', `${ridotto ? kbps : kbps * 2}k`,
           '-payload_type', String(request.video.pt), '-ssrc', String(this.videoSsrc),
         ],
         output: [
           '-f', 'rtp', '-srtp_out_suite', 'AES_CM_128_HMAC_SHA1_80', '-srtp_out_params', chiave,
           `srtp://${targetAddress}:${videoPort}?rtcpport=${videoPort}&pkt_size=${request.video.mtu || 1316}`,
         ],
-      }).catch((e) => this.log.error('Correzione immagine non riuscita:', e?.message || e));
+      }).catch((e) => this.log.error('Video ricodificato non riuscito:', e?.message || e));
     } else {
       const srtp = new SrtpSession(sessionConfig(this.videoSrtp));
       this.sessione.addSubscriptions(this.sessione.onVideoRtp.subscribe((originale) => {
@@ -306,10 +314,12 @@ export class Telecamera {
       const s = new SessioneHomeKit(this.p.hap, this.log, this.p.ffmpeg, sessione, request, inizio,
         {
           immagine: this.p.filtroImmagine,
+          leggero: this.p.opz.videoLeggero,
           suono: this.p.filtroSuono,
           registra: this.p.stato.registra ? this.registrazioneVisione() : null,
         });
       this.sessioni[request.sessionID] = s;
+      this.log.info(`Collegamento a Ring pronto (${secondi(inizio)} s).`);
       callback(undefined, {
         audio: { port: await s.audioSplitter.portPromise, ssrc: s.audioSsrc, srtp_key: s.audioSrtp.srtpKey, srtp_salt: s.audioSrtp.srtpSalt },
         video: { port: await s.videoSplitter.portPromise, ssrc: s.videoSsrc, srtp_key: s.videoSrtp.srtpKey, srtp_salt: s.videoSrtp.srtpSalt },

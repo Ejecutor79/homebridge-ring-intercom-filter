@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.0.5 - 2026-12-31
+
+- Updated ring-client-api to 15.0.1 and werift to 0.29.3: they no longer use the `ip` package, so `npm audit` reports no vulnerabilities.
+- Removed the module resolve hook for `@eneris/push-receiver`: ring-client-api 15 already uses the fixed version 4.4.0.
+- Light live view (new option `videoLeggero`, on by default): the video is always re-encoded to at most 640x360, 15 fps and 150 kbit/s. With *Correzione immagine* off the original Ring stream (about 1500 kbit/s) was sent, so on mobile networks it was jerky, late or never arrived. Recordings keep the original quality.
+- Faster doorbell with the filter on: when the video is clearly there (contrast above its threshold and bitrate at least 3 times its threshold) the doorbell rings without waiting for the end of the analysis. Calls without video are analysed for the full time, as before.
+- If the Ring servers answer with an error at start, the plugin tries again every 60 seconds and keeps the login, instead of stopping.
+- Node.js 22 needs version 22.19 or later (required by ring-client-api 15).
+
 ## 1.0.4 - 2026-12-31
 
 - Door opening: the command is given up after 5 seconds. Without internet, ring-client-api tried it again every 5 seconds without end, so the door could open by itself when the connection came back. Now a command that got no answer is cancelled for good, also when the Ring login had to be renewed first.
