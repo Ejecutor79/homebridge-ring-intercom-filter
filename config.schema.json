@@ -118,11 +118,6 @@
         "type": "boolean",
         "default": false
       },
-      "logFfmpeg": {
-        "title": "Registri di ffmpeg per le diagnosi - ffmpeg logs",
-        "type": "boolean",
-        "default": false
-      },
       "durataRegistrazione": {
         "title": "Durata massima di una registrazione di chiamata (s) - Recording length",
         "type": "integer",

@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.0.6 - 2027-01-01
+
+- Removed the diagnostic option `logFfmpeg`. It set `FFREPORT` for the whole Homebridge process, so the ffmpeg of other plugins on the same bridge wrote its reports into the folder of this plugin too.
+
 ## 1.0.5 - 2026-12-31
 
 - Updated ring-client-api to 15.0.1 and werift to 0.29.3: they no longer use the `ip` package, so `npm audit` reports no vulnerabilities.

@@ -99,7 +99,6 @@ When both are measured, a call has video only if contrast and bitrate are both a
 | `ripetizioneCampanello` | off | Doorbell repeat at first start |
 | `secondiAllerta` | 30 | Maximum length of critical alert and repeat (5–120 s) |
 | `intervalloRipetizione` | 2 | Seconds between repeated rings (2–30) |
-| `logFfmpeg` | off | Writes ffmpeg reports to `ring-intercom/ffmpeg/` |
 | `debug` | off | Debug logging (also of ring-client-api) |
 
 ## Files

@@ -260,15 +260,6 @@ class RingIntercomFilterPlatform {
     else this.log.warn('ffmpeg non trovato - ffmpeg not found: install ffmpeg (with libx264 and libopus) or set ffmpegPath. '
       + "Senza ffmpeg l'analisi usa solo il flusso video e la visione dal vivo non funziona.");
 
-    // con "logFfmpeg": ogni ffmpeg scrive il suo registro in ring-intercom/ffmpeg/ (per le diagnosi)
-    if (this.config.logFfmpeg) {
-      const dirLog = path.join(this.dir, 'ffmpeg');
-      fs.mkdirSync(dirLog, { recursive: true });
-      for (const f of fs.readdirSync(dirLog).sort().slice(0, -20)) { try { fs.unlinkSync(path.join(dirLog, f)); } catch { /* niente */ } }
-      process.env.FFREPORT = `file=${dirLog}/%t-%p.log:level=32`;
-      this.log.info(`Registri di ffmpeg in ${dirLog}`);
-    }
-
     // prima l'accesso con il solo client REST: Ring rinnova il token a ogni accesso, quindi si salva subito
     const accesso = new RingRestClient({ refreshToken: token, controlCenterDisplayName: 'Homebridge Ring Intercom Filter' });
     for (;;) {
